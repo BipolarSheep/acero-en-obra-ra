@@ -6,26 +6,27 @@ const $ = (id) => document.getElementById(id);
 const V3 = THREE.Vector3;
 
 // ---------- grupos y colores ----------
-const GRUPOS = {
-  zapata_inf_x:   { n: 'Zapata · parrilla inferior (dir. X)', c: '#3b5bdb' },
-  zapata_inf_y:   { n: 'Zapata · parrilla inferior (dir. Y)', c: '#e03131' },
-  zapata_sup_x:   { n: 'Zapata · parrilla superior (dir. X)', c: '#9c36b5' },
-  zapata_sup_y:   { n: 'Zapata · parrilla superior (dir. Y)', c: '#f08c00' },
-  columna_long:   { n: 'Columna · longitudinal',              c: '#ff3b30' },
-  columna_estribo:{ n: 'Columna · estribos',                  c: '#ffd60a' },
-  columna_grapa:  { n: 'Columna · grapas',                    c: '#ff9f0a' },
-  viga_long:      { n: 'Viga · longitudinal',                 c: '#c77dff' },
-  viga_estribo:   { n: 'Viga · estribos',                     c: '#22d3ee' },
-  viga_grapa:     { n: 'Viga · grapas',                       c: '#2dd4bf' },
+const KIND_N = { zapata: 'Zapata', cimiento: 'Cimiento corrido', viga: 'Viga', columna: 'Columna', placa: 'Placa',
+  losa: 'Losa', falsa: 'Falsa zapata', solado: 'Solado', otro: 'Otro' };
+const ROL = {
+  inf_x: ['parrilla inferior (dir. X)', '#3b5bdb'], inf_y: ['parrilla inferior (dir. Y)', '#e03131'],
+  sup_x: ['parrilla superior (dir. X)', '#9c36b5'], sup_y: ['parrilla superior (dir. Y)', '#f08c00'],
+  vert: ['verticales', '#ffd60a'], long: ['longitudinal', '#c77dff'], estribo: ['estribos', '#22d3ee'], grapa: ['grapas', '#2dd4bf'],
 };
-const DIAM = { '1/4"': '#94d82d', '3/8"': '#22d3ee', '1/2"': '#a3e635', '5/8"': '#c084fc', '3/4"': '#facc15', '1"': '#ef4444' };
+const ORDEN_ROL = Object.keys(ROL);
+function grupoInfo(g) {
+  const i = g.indexOf('_'), k = g.slice(0, i), r = g.slice(i + 1);
+  let c = ROL[r]?.[1] || '#dddddd';
+  if (k === 'columna' && r === 'long') c = '#ff3b30';
+  if (k === 'columna' && r === 'estribo') c = '#ffd60a';
+  return { n: `${KIND_N[k] || k} · ${ROL[r]?.[0] || r}`, c, k, r };
+}
+const DIAM = { '1/4"': '#94d82d', '3/8"': '#22d3ee', '1/2"': '#a3e635', '5/8"': '#c084fc', '3/4"': '#facc15', '7/8"': '#fb7185', '1"': '#ef4444' };
 const CONC = {
-  zapata:  { n: 'Zapata', c: '#c9c2b6', on: true },
-  columna: { n: 'Columna', c: '#c9c2b6', on: true },
-  viga:    { n: 'Viga de cimentación', c: '#c9c2b6', on: true },
-  solado:  { n: 'Solado', c: '#7d756a', on: true },
-  losa:    { n: 'Losa de fondo', c: '#b0a99d', on: false },
-  otro:    { n: 'Otros', c: '#b0a99d', on: false },
+  zapata: { n: 'Zapatas', c: '#c9c2b6' }, cimiento: { n: 'Cimientos corridos', c: '#c9c2b6' },
+  viga: { n: 'Vigas', c: '#c9c2b6' }, falsa: { n: 'Falsa zapata', c: '#a89f92' }, solado: { n: 'Solados', c: '#7d756a' },
+  columna: { n: 'Columnas', c: '#c9c2b6' }, placa: { n: 'Placas', c: '#c9c2b6' }, losa: { n: 'Losas', c: '#b0a99d' },
+  otro: { n: 'Otros', c: '#b0a99d' },
 };
 
 // Revit (x, y, z-arriba) -> three (x, z, -y)
@@ -59,12 +60,23 @@ anchorGroup.matrixAutoUpdate = false;
 scene.add(anchorGroup);
 const modelRoot = new THREE.Group();
 anchorGroup.add(modelRoot);
+const contenido = new THREE.Group();   // desplazado para que el origen sea el punto de referencia
+modelRoot.add(contenido);
 
 // ---------- estado ----------
-let MODELO = null;
-const acero = {};      // grupo -> { mesh, bars:[{b, triStart}], visible }
-const concreto = {};   // kind -> { mesh, visible }
-let barsData = [];     // { b, pts (three local), g }
+let LOTE = null;       // lote cargado: { elementos, barras, ... }
+let LOTES = [];
+let barsAll = [];      // todas las barras del lote { b, g, pts }
+let barsData = [];     // barras de los elementos elegidos
+const selec = new Set(); // índices de elementos elegidos
+let refIdx = -1;       // elemento de referencia (colocar / alinear / origen)
+let REFS = [];         // [{n, p (revit local)}]
+let refOrigen = new V3();
+let verSolados = true;
+const acero = {};      // grupo -> { mesh, bars:[{bd, triStart}], visible }
+const concreto = {};   // kind -> { mesh, visible, marcas }
+const visGrupo = {};   // visibilidad recordada por grupo
+const visConc = {};
 let grosor = 1.6;
 let modoColor = 'grupo';
 let escala = 1;
@@ -124,13 +136,12 @@ function tubo(pts, r, radial, out) {
 }
 
 function colorBarra(b) {
-  return new THREE.Color(modoColor === 'diam' ? (DIAM[b.db] || '#dddddd') : (GRUPOS[b.g]?.c || '#dddddd'));
+  return new THREE.Color(modoColor === 'diam' ? (DIAM[b.db] || '#dddddd') : grupoInfo(b.g).c);
 }
 
 function construirAcero() {
-  for (const k in acero) { modelRoot.remove(acero[k].mesh); acero[k].mesh.geometry.dispose(); }
-  const prev = Object.fromEntries(Object.entries(acero).map(([k, v]) => [k, v.visible]));
-  for (const k in acero) delete acero[k];
+  for (const k in acero) { contenido.remove(acero[k].mesh); acero[k].mesh.geometry.dispose(); delete acero[k]; }
+  const radial = barsData.length > 1500 ? 5 : barsData.length > 600 ? 6 : 8;
   const porGrupo = {};
   for (const bd of barsData) (porGrupo[bd.g] ||= []).push(bd);
   for (const [g, lista] of Object.entries(porGrupo)) {
@@ -139,7 +150,7 @@ function construirAcero() {
     for (const bd of lista) {
       const v0 = out.pos.length / 3;
       bars.push({ bd, triStart: out.idx.length / 3 });
-      tubo(bd.pts, (bd.b.d / 2000) * grosor, 8, out);
+      tubo(bd.pts, (bd.b.d / 2000) * grosor, radial, out);
       const c = colorBarra(bd.b);
       for (let i = v0; i < out.pos.length / 3; i++) out.col.push(c.r, c.g, c.b);
     }
@@ -150,9 +161,9 @@ function construirAcero() {
     geo.setIndex(out.idx);
     const mesh = new THREE.Mesh(geo, matAcero);
     mesh.renderOrder = 1;
-    const visible = prev[g] ?? true;
+    const visible = visGrupo[g] ?? true;
     mesh.visible = visible;
-    modelRoot.add(mesh);
+    contenido.add(mesh);
     acero[g] = { mesh, bars, visible };
   }
 }
@@ -175,9 +186,27 @@ function recolorear() {
   }
 }
 
+function soladoVisible(i) {
+  // un solado se muestra si está justo debajo de algún elemento elegido
+  const s = LOTE.elementos[i].bb;
+  for (const j of selec) {
+    const e = LOTE.elementos[j];
+    if (e.kind === 'solado') continue;
+    const b = e.bb;
+    // el solado debe quedar dentro de la huella del elemento (±15 cm) y su cara superior en el fondo del elemento
+    const t = 0.15;
+    if (s[0] > b[0] - t && s[3] < b[3] + t && s[1] > b[1] - t && s[4] < b[4] + t && Math.abs(s[5] - b[2]) < 0.06) return true;
+  }
+  return false;
+}
+
 function construirConcreto() {
+  for (const k in concreto) { contenido.remove(concreto[k].mesh); concreto[k].mesh.geometry.dispose(); delete concreto[k]; }
   const porKind = {};
-  for (const c of MODELO.concreto) (porKind[c.kind] ||= []).push(c);
+  LOTE.elementos.forEach((e, i) => {
+    const ok = e.kind === 'solado' ? verSolados && soladoVisible(i) : selec.has(i);
+    if (ok) (porKind[e.kind] ||= []).push(e);
+  });
   for (const [kind, lista] of Object.entries(porKind)) {
     const pos = [], idx = [];
     for (const c of lista) {
@@ -191,10 +220,10 @@ function construirConcreto() {
     geo.computeVertexNormals();
     const mesh = new THREE.Mesh(geo, kind === 'solado' ? matSolado : matConc);
     mesh.renderOrder = 2;
-    const on = (CONC[kind] || CONC.otro).on;
+    const on = visConc[kind] ?? true;
     mesh.visible = on;
-    modelRoot.add(mesh);
-    concreto[kind] = { mesh, visible: on, n: lista.length, marcas: lista.map((c) => c.marca) };
+    contenido.add(mesh);
+    concreto[kind] = { mesh, visible: on, marcas: lista.map((c) => c.marca) };
   }
 }
 
@@ -215,8 +244,11 @@ function etiqueta(texto, ancho = 1) {
 }
 
 function construirRefs() {
+  if (refsGroup) { contenido.remove(refsGroup); refsGroup.traverse((o) => o.geometry && o.geometry.dispose()); }
+  const vis = refsGroup ? refsGroup.visible : true;
   refsGroup = new THREE.Group();
-  for (const r of MODELO.refs) {
+  refsGroup.visible = vis;
+  for (const r of REFS) {
     const p = toThree(r.p);
     const bola = new THREE.Mesh(new THREE.SphereGeometry(0.04, 16, 12), new THREE.MeshBasicMaterial({ color: 0xffd60a }));
     bola.position.copy(p);
@@ -225,17 +257,22 @@ function construirRefs() {
     sp.scale.setScalar(0.28);
     refsGroup.add(bola, sp);
   }
-  modelRoot.add(refsGroup);
+  contenido.add(refsGroup);
 }
 
 // ---------- panel de capas ----------
 function panelCapas() {
   const la = $('listaAcero'); la.innerHTML = '';
-  for (const g of Object.keys(GRUPOS)) {
-    if (!acero[g]) continue;
+  const ks = Object.keys(KIND_N);
+  const orden = Object.keys(acero).sort((a, b) => {
+    const A = grupoInfo(a), B = grupoInfo(b);
+    return (ks.indexOf(A.k) - ks.indexOf(B.k)) || (ORDEN_ROL.indexOf(A.r) - ORDEN_ROL.indexOf(B.r));
+  });
+  for (const g of orden) {
+    const gi = grupoInfo(g);
     const row = document.createElement('label'); row.className = 'capa';
-    row.innerHTML = `<input type="checkbox" ${acero[g].visible ? 'checked' : ''}><span class="sw" style="background:${GRUPOS[g].c}"></span>${GRUPOS[g].n}<span class="n">${acero[g].bars.length}</span>`;
-    row.querySelector('input').onchange = (e) => { acero[g].visible = acero[g].mesh.visible = e.target.checked; };
+    row.innerHTML = `<input type="checkbox" ${acero[g].visible ? 'checked' : ''}><span class="sw" style="background:${gi.c}"></span>${gi.n}<span class="n">${acero[g].bars.length}</span>`;
+    row.querySelector('input').onchange = (e) => { visGrupo[g] = acero[g].visible = acero[g].mesh.visible = e.target.checked; };
     la.appendChild(row);
   }
   const usados = [...new Set(barsData.map((b) => b.b.db))];
@@ -246,8 +283,9 @@ function panelCapas() {
   for (const k of Object.keys(CONC)) {
     if (!concreto[k]) continue;
     const row = document.createElement('label'); row.className = 'capa';
-    row.innerHTML = `<input type="checkbox" ${concreto[k].visible ? 'checked' : ''}><span class="sw" style="background:${CONC[k].c}"></span>${CONC[k].n}<span class="n">${concreto[k].marcas.join(', ')}</span>`;
-    row.querySelector('input').onchange = (e) => { concreto[k].visible = concreto[k].mesh.visible = e.target.checked; };
+    const ms = concreto[k].marcas;
+    row.innerHTML = `<input type="checkbox" ${concreto[k].visible ? 'checked' : ''}><span class="sw" style="background:${CONC[k].c}"></span>${CONC[k].n}<span class="n">${ms.length > 3 ? ms.length + ' elem.' : ms.join(', ')}</span>`;
+    row.querySelector('input').onchange = (e) => { visConc[k] = concreto[k].visible = concreto[k].mesh.visible = e.target.checked; };
     lc.appendChild(row);
   }
 }
@@ -269,8 +307,8 @@ function distRaySeg(ray, a, b) {
 }
 
 function elegirBarra(rayWorld, umbralMundo) {
-  modelRoot.updateMatrixWorld();
-  const inv = modelRoot.matrixWorld.clone().invert();
+  contenido.updateMatrixWorld(true);
+  const inv = contenido.matrixWorld.clone().invert();
   _ray.copy(rayWorld).applyMatrix4(inv);
   _ray.direction.normalize();
   const umbral = umbralMundo / escala;
@@ -289,7 +327,7 @@ function elegirBarra(rayWorld, umbralMundo) {
 }
 
 function mostrarSeleccion(bd) {
-  if (seleccion) { modelRoot.remove(seleccion); seleccion.geometry.dispose(); seleccion = null; }
+  if (seleccion) { contenido.remove(seleccion); seleccion.geometry.dispose(); seleccion = null; }
   if (!bd) { $('info').hidden = true; return; }
   const out = { pos: [], nor: [], idx: [] };
   tubo(bd.pts, (bd.b.d / 2000) * grosor * 1.6, 10, out);
@@ -299,15 +337,16 @@ function mostrarSeleccion(bd) {
   geo.setIndex(out.idx);
   seleccion = new THREE.Mesh(geo, matSel);
   seleccion.renderOrder = 3;
-  modelRoot.add(seleccion);
+  contenido.add(seleccion);
   let largo = 0;
   for (let i = 0; i < bd.pts.length - 1; i++) largo += bd.pts[i].distanceTo(bd.pts[i + 1]);
   const b = bd.b;
   const filas = [
     ['Diámetro', `<span class="chip" style="background:${DIAM[b.db] || '#ddd'}">Ø ${b.db}</span>`],
-    ['Grupo', GRUPOS[b.g]?.n || b.g],
+    ['Grupo', grupoInfo(b.g).n],
     ['Código', b.c || '—'],
-    ['Elemento', b.h || '—'],
+    ['Elemento', `${LOTE.elementos[b.e].marca}`],
+    ['Nivel', LOTE.elementos[b.e].nivel || '—'],
     ['Forma Revit', b.f || '—'],
     ['Largo visible', `${largo.toFixed(2)} m`],
     ['Id Revit', `${b.s} · barra ${b.k + 1}`],
@@ -354,29 +393,121 @@ async function leerModelo(nombre) {
   return r.json();
 }
 
-async function cargar(nombre) {
-  estado('Cargando modelo…');
-  MODELO = await leerModelo(nombre);
-  $('nombreModelo').textContent = `${MODELO.proyecto} · ${MODELO.nombre}`;
-  barsData = MODELO.barras.map((b) => ({ b, g: b.g, pts: b.p.map(toThree) }));
+function elegirDefecto() {
+  // por defecto: la zapata Z-C1 con su viga de cimentación VC-1 (o el primer elemento)
+  const guard = JSON.parse(localStorage.getItem('sel_' + LOTE.lote) || 'null');
+  selec.clear();
+  if (guard) { guard.sel.forEach((m) => { const i = LOTE.elementos.findIndex((e) => e.marca === m); if (i >= 0) selec.add(i); }); }
+  if (!selec.size) LOTE.elementos.forEach((e, i) => { if (e.marca === 'Z-C1' || /^VC-1\b/.test(e.marca)) selec.add(i); });
+  if (!selec.size) selec.add(LOTE.elementos.findIndex((e) => e.kind !== 'solado'));
+  const r = guard ? LOTE.elementos.findIndex((e) => e.marca === guard.ref) : -1;
+  refIdx = selec.has(r) ? r : [...selec].find((i) => LOTE.elementos[i].kind === 'zapata') ?? [...selec][0];
+}
+
+function guardarSeleccion() {
+  localStorage.setItem('sel_' + LOTE.lote, JSON.stringify({ sel: [...selec].map((i) => LOTE.elementos[i].marca), ref: LOTE.elementos[refIdx]?.marca }));
+}
+
+function aplicarSeleccion() {
+  if (!selec.has(refIdx)) refIdx = [...selec][0] ?? -1;
+  barsData = barsAll.filter((bd) => selec.has(bd.b.e));
+  // origen: centro en planta del elemento de referencia, a nivel de su fondo
+  if (refIdx >= 0) {
+    const b = LOTE.elementos[refIdx].bb;
+    refOrigen = toThree([(b[0] + b[3]) / 2, (b[1] + b[4]) / 2, b[2]]);
+    REFS = [[b[0], b[1]], [b[3], b[1]], [b[3], b[4]], [b[0], b[4]]].map((q, i) => ({ n: String(i + 1), p: [q[0], q[1], b[2]] }));
+  }
+  contenido.position.copy(refOrigen).negate();
+  mostrarSeleccion(null);
   construirConcreto();
   construirAcero();
   construirRefs();
   panelCapas();
-  const sel = (id) => { const s = $(id); s.innerHTML = MODELO.refs.map((r) => `<option value="${r.n}">${r.n}</option>`).join(''); };
+  panelElementos();
+  encuadrar();
+  guardarSeleccion();
+  const ref = LOTE.elementos[refIdx];
+  $('nombreModelo').textContent = `${LOTE.proyecto} · ${LOTE.nombre} · ${selec.size} elem.`;
+  return ref;
+}
+
+function encuadrar() {
+  if (renderer.xr.isPresenting || !selec.size) return;
+  const box = new THREE.Box3();
+  for (const i of selec) {
+    const b = LOTE.elementos[i].bb;
+    box.expandByPoint(toThree([b[0], b[1], b[2]]).sub(refOrigen)).expandByPoint(toThree([b[3], b[4], b[5]]).sub(refOrigen));
+  }
+  const c = box.getCenter(new V3()), r = Math.max(1.5, box.getSize(new V3()).length() / 2);
+  controls.target.copy(c);
+  const dir = new V3(0.62, 0.48, 0.62).normalize();
+  camera.position.copy(c).addScaledVector(dir, r * (innerWidth < innerHeight ? 3.6 : 2.6));
+  camera.far = Math.max(200, r * 20); camera.updateProjectionMatrix();
+  grid.position.set(c.x, 0, c.z);
+  controls.update();
+}
+
+function panelElementos() {
+  const cont = $('listaElem'); cont.innerHTML = '';
+  const partidas = {};
+  LOTE.elementos.forEach((e, i) => { if (e.kind !== 'solado') (partidas[e.partida] ||= []).push(i); });
+  const nb = {};
+  for (const bd of barsAll) nb[bd.b.e] = (nb[bd.b.e] || 0) + 1;
+  for (const [p, lista] of Object.entries(partidas)) {
+    const todos = lista.every((i) => selec.has(i)), alguno = lista.some((i) => selec.has(i));
+    const h = document.createElement('label'); h.className = 'capa partida';
+    h.innerHTML = `<input type="checkbox" ${todos ? 'checked' : ''}><b>${p}</b><span class="n">${lista.length}</span>`;
+    h.querySelector('input').indeterminate = alguno && !todos;
+    h.querySelector('input').onchange = (ev) => { lista.forEach((i) => ev.target.checked ? selec.add(i) : selec.delete(i)); cambioSeleccion(); };
+    cont.appendChild(h);
+    for (const i of lista) {
+      const e = LOTE.elementos[i];
+      const row = document.createElement('label'); row.className = 'capa sub';
+      row.innerHTML = `<input type="checkbox" ${selec.has(i) ? 'checked' : ''}>${e.marca}<span class="n">${nb[i] || 0} barras</span>`;
+      row.querySelector('input').onchange = (ev) => { ev.target.checked ? selec.add(i) : selec.delete(i); cambioSeleccion(); };
+      cont.appendChild(row);
+    }
+  }
+  const sr = $('refElem');
+  sr.innerHTML = [...selec].filter((i) => LOTE.elementos[i].kind !== 'solado')
+    .map((i) => `<option value="${i}" ${i === refIdx ? 'selected' : ''}>${LOTE.elementos[i].marca}</option>`).join('');
+  const total = barsData.length;
+  $('resumenElem').textContent = `${selec.size} elementos · ${total} barras` + (total > 4000 ?' — es bastante: si el celular va lento, elige menos.' : '');
+}
+
+function cambioSeleccion() {
+  if (!selec.size) { estado('Elige al menos un elemento.'); }
+  aplicarSeleccion();
+}
+
+async function cargar(nombre) {
+  estado('Cargando…');
+  try { LOTES = await leerModelo('lotes'); } catch { LOTES = []; }
+  if (!LOTES.find((l) => l.id === nombre)) nombre = LOTES[0]?.id || nombre;
+  $('loteSel').innerHTML = LOTES.map((l) => `<option value="${l.id}" ${l.id === nombre ? 'selected' : ''}>${l.nombre} (${l.elementos} elem.)</option>`).join('');
+  estado(`Cargando ${LOTES.find((l) => l.id === nombre)?.nombre || nombre}…`);
+  LOTE = await leerModelo(nombre);
+  barsAll = LOTE.barras.map((b) => ({ b, g: b.g, pts: b.p.map(toThree) }));
+  elegirDefecto();
+  const ref = aplicarSeleccion();
+  const sel = (id) => { const s = $(id); s.innerHTML = ['1', '2', '3', '4'].map((n) => `<option value="${n}">${n}</option>`).join(''); };
   sel('refA'); sel('refB'); $('refB').value = '2';
-  const z = MODELO.zapata;
-  estado(`${MODELO.barras.length} barras · zapata ${z.lx.toFixed(2)} × ${z.ly.toFixed(2)} × ${z.h.toFixed(2)} m. Origen: centro de la zapata, a nivel de su fondo.`);
-  setTimeout(() => estado(''), 6000);
+  estado(`${LOTE.nombre}: ${LOTE.elementos.length} elementos. Mostrando ${selec.size} (${barsData.length} barras). Usa "Elementos" para elegir qué ver. Referencia: ${ref.marca}.`);
+  setTimeout(() => estado(''), 7000);
 }
 
 // ---------- controles de UI ----------
-const paneles = ['panelCapas', 'panelAlinear', 'panelAjuste', 'panelMedir'];
+const paneles = ['panelCapas', 'panelAlinear', 'panelAjuste', 'panelMedir', 'panelElem'];
 function togglePanel(id, forzar) {
   for (const p of paneles) if (p !== id) $(p).hidden = true;
   $(id).hidden = forzar === undefined ? !$(id).hidden : !forzar;
 }
 $('btnCapas').onclick = $('btnCapas2').onclick = () => togglePanel('panelCapas');
+$('btnElem').onclick = $('btnElem2').onclick = () => togglePanel('panelElem');
+$('refElem').onchange = (e) => { refIdx = +e.target.value; aplicarSeleccion(); estado(`Referencia: ${LOTE.elementos[refIdx].marca}. Colocar y alinear usan este elemento (puntos 1-4 en sus esquinas).`); };
+$('btnNinguno').onclick = () => { selec.clear(); aplicarSeleccion(); };
+$('chkSolados').onchange = (e) => { verSolados = e.target.checked; construirConcreto(); panelCapas(); };
+$('loteSel').onchange = (e) => { const u = new URL(location.href); u.searchParams.set('m', e.target.value); location.replace(u.href); };
 function ocultarPaneles() { for (const p of paneles) $(p).hidden = true; }
 for (const b of document.querySelectorAll('.ocultar')) b.onclick = ocultarPaneles;
 // minimizar toda la barra a un botón flotante, para ver la RA a pantalla completa
@@ -410,8 +541,8 @@ function setEscala(v) {
   modelRoot.scale.setScalar(escala);
   for (const s of document.querySelectorAll('select.escala')) s.value = String(Math.round(1 / v));
   if (renderer.xr.isPresenting) {
-    const z = MODELO.zapata;
-    estado(`Escala 1:${Math.round(1 / v)} — la zapata se ve de ${(z.lx * v * 100).toFixed(0)} × ${(z.ly * v * 100).toFixed(0)} cm.`);
+    const b = LOTE.elementos[refIdx].bb;
+    estado(`Escala 1:${Math.round(1 / v)} — ${LOTE.elementos[refIdx].marca} se ve de ${((b[3] - b[0]) * v * 100).toFixed(0)} × ${((b[4] - b[1]) * v * 100).toFixed(0)} cm.`);
   }
 }
 
@@ -449,8 +580,8 @@ function setModoRA(m) {
   else if (m === 'medir') togglePanel('panelMedir', true);
   else { $('panelAlinear').hidden = true; $('panelMedir').hidden = true; }
   if (m === 'medir') { medPend = null; estado('Medir: apunta el círculo al primer punto y toca.'); }
-  if (m === 'colocar') estado('Mueve el celular despacio hasta ver el círculo amarillo en el piso. Toca para colocar la zapata (su centro va en el círculo).');
-  if (m === 'alinear') { alPts = []; marcas.clear(); estado(`Apunta el círculo a la esquina ${$('refA').value} en el terreno y toca.`); }
+  if (m === 'colocar') estado('Mueve el celular despacio hasta ver el círculo amarillo en el piso. Toca para colocar: el centro de ' + (LOTE.elementos[refIdx]?.marca || 'la referencia') + ' va en el círculo.');
+  if (m === 'alinear') { alPts = []; marcas.clear(); estado(`Apunta el círculo a la esquina ${$('refA').value} de ${LOTE.elementos[refIdx].marca} en el terreno y toca.`); }
   if (m === 'listo') estado('');
 }
 $('btnColocar').onclick = () => setModoRA('colocar');
@@ -561,15 +692,15 @@ function alTocar(frame) {
     const W = new THREE.Matrix4().compose(p, new THREE.Quaternion().setFromAxisAngle(new V3(0, 1, 0), yawHaciaCamara(p)), new V3(escala, escala, escala));
     ponerModeloEnMundo(W, frame);
     setModoRA('listo');
-    estado('Zapata colocada. Usa "Ajustar" para girarla o moverla, o "Alinear 2 puntos" para calzarla con el trazo.');
+    estado(LOTE.elementos[refIdx].marca + ' colocada. Usa "Ajustar" para girarla o moverla, o "Alinear 2 puntos" para calzarla con el trazo.');
     setTimeout(() => modoRA === 'listo' && estado(''), 7000);
   } else if (modoRA === 'alinear') {
     alPts.push(p.clone());
     const m = new THREE.Mesh(new THREE.SphereGeometry(0.03, 16, 12), new THREE.MeshBasicMaterial({ color: alPts.length === 1 ? 0x2f7dff : 0x40c057 }));
     m.position.copy(p); marcas.add(m);
     if (alPts.length === 1) { estado(`Bien. Ahora apunta a la esquina ${$('refB').value} y toca.`); return; }
-    const ra = MODELO.refs.find((r) => r.n === $('refA').value), rb = MODELO.refs.find((r) => r.n === $('refB').value);
-    const a = toThree(ra.p).multiplyScalar(escala), b = toThree(rb.p).multiplyScalar(escala);
+    const ra = REFS.find((r) => r.n === $('refA').value), rb = REFS.find((r) => r.n === $('refB').value);
+    const a = toThree(ra.p).sub(refOrigen).multiplyScalar(escala), b = toThree(rb.p).sub(refOrigen).multiplyScalar(escala);
     const [A, B] = alPts;
     const vm = b.clone().sub(a).setY(0).normalize(), vr = B.clone().sub(A).setY(0).normalize();
     let q;
@@ -621,5 +752,5 @@ addEventListener('resize', () => {
   renderer.setSize(innerWidth, innerHeight);
 });
 
-const nombre = new URLSearchParams(location.search).get('m') || 'ZC1';
+const nombre = new URLSearchParams(location.search).get('m') || 'cimentacion';
 cargar(nombre).catch((e) => estado('No se pudo cargar el modelo: ' + e.message));

@@ -52,6 +52,8 @@
   .capa input { width: 20px; height: 20px; }
   .sw { width: 16px; height: 16px; border-radius: 4px; flex: none; border: 1px solid rgba(255,255,255,.3); }
   .capa .n { margin-left: auto; color: var(--mut); font-size: 12px; }
+  .capa.partida { margin-top: 6px; border-top: 1px solid var(--line); padding-top: 8px; }
+  .capa.sub { padding-left: 22px; }
   label.r { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
   input[type=range] { flex: 1; }
   #info { position: absolute; right: 10px; top: 96px; width: min(300px, calc(100% - 20px)); background: var(--bg);
@@ -89,6 +91,7 @@
   <div id="barra">
     <div class="fila" id="filaInicio">
       <button class="pri" id="btnRA">Ver en obra (RA)</button>
+      <button id="btnElem">Elementos</button>
       <button id="btnCapas">Capas</button>
       <button id="btnInfo">Tocar barra</button>
       <select class="escala" title="Escala"></select>
@@ -100,6 +103,7 @@
       <button id="btnAlinear">Alinear 2 puntos</button>
       <button id="btnMedir">Medir</button>
       <select class="escala" title="Escala"></select>
+      <button id="btnElem2">Elementos</button>
       <button id="btnCapas2">Capas</button>
       <button id="btnInfo2">Tocar barra</button>
       <button id="btnAjuste">Ajustar</button>
@@ -135,6 +139,19 @@
         <button data-mov="y+">Y+</button><button data-mov="y-">Y−</button>
         <button data-mov="z+">Subir</button><button data-mov="z-">Bajar</button>
       </div>
+    </div>
+
+    <div class="panel" id="panelElem" hidden>
+      <div class="cab"><b>Elementos</b><button class="ocultar">▾ Ocultar</button></div>
+      <label class="r">Lote <select id="loteSel"></select></label>
+      <label class="r">Referencia <select id="refElem"></select></label>
+      <div class="mut">La referencia es el elemento que se coloca en el círculo y el que se alinea con el trazo (puntos 1-4 en sus esquinas). Los demás quedan en su posición real respecto a él.</div>
+      <div class="fila" style="margin:6px 0">
+        <button id="btnNinguno">Ninguno</button>
+        <label class="capa"><input type="checkbox" id="chkSolados" checked>Solados debajo</label>
+      </div>
+      <div class="mut" id="resumenElem"></div>
+      <div id="listaElem"></div>
     </div>
 
     <div class="panel" id="panelCapas" hidden>
