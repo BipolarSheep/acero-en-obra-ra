@@ -86,6 +86,7 @@ let refsGroup = null;
 const matConc = new THREE.MeshStandardMaterial({ color: 0xc9c2b6, transparent: true, opacity: 0.2, depthWrite: false, roughness: 0.9, side: THREE.DoubleSide });
 const matSolado = new THREE.MeshStandardMaterial({ color: 0x7d756a, transparent: true, opacity: 0.5, depthWrite: false, roughness: 1, side: THREE.DoubleSide });
 const matAcero = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.15 });
+const matVaciado = new THREE.MeshStandardMaterial({ color: 0xb9b3a8, roughness: 0.95, transparent: true, opacity: 0.92 });
 const matSel = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 0.8 });
 
 function estado(t) { $('estado').textContent = t || ''; }
@@ -272,7 +273,7 @@ function panelCapas() {
     const gi = grupoInfo(g);
     const row = document.createElement('label'); row.className = 'capa';
     row.innerHTML = `<input type="checkbox" ${acero[g].visible ? 'checked' : ''}><span class="sw" style="background:${gi.c}"></span>${gi.n}<span class="n">${acero[g].bars.length}</span>`;
-    row.querySelector('input').onchange = (e) => { visGrupo[g] = acero[g].visible = acero[g].mesh.visible = e.target.checked; };
+    row.querySelector('input').onchange = (e) => { visGrupo[g] = acero[g].visible = e.target.checked; if (!proceso.activo) acero[g].mesh.visible = e.target.checked; };
     la.appendChild(row);
   }
   const usados = [...new Set(barsData.map((b) => b.b.db))];
@@ -285,7 +286,7 @@ function panelCapas() {
     const row = document.createElement('label'); row.className = 'capa';
     const ms = concreto[k].marcas;
     row.innerHTML = `<input type="checkbox" ${concreto[k].visible ? 'checked' : ''}><span class="sw" style="background:${CONC[k].c}"></span>${CONC[k].n}<span class="n">${ms.length > 3 ? ms.length + ' elem.' : ms.join(', ')}</span>`;
-    row.querySelector('input').onchange = (e) => { visConc[k] = concreto[k].visible = concreto[k].mesh.visible = e.target.checked; };
+    row.querySelector('input').onchange = (e) => { visConc[k] = concreto[k].visible = e.target.checked; if (!proceso.activo) concreto[k].mesh.visible = e.target.checked; };
     lc.appendChild(row);
   }
 }
@@ -426,6 +427,7 @@ function aplicarSeleccion() {
   panelElementos();
   encuadrar();
   guardarSeleccion();
+  if (proceso.activo) aplicarPaso();
   const ref = LOTE.elementos[refIdx];
   $('nombreModelo').textContent = `${LOTE.proyecto} · ${LOTE.nombre} · ${selec.size} elem.`;
   return ref;
@@ -496,14 +498,90 @@ async function cargar(nombre) {
   setTimeout(() => estado(''), 7000);
 }
 
+// ---------- proceso constructivo ----------
+// Cada paso muestra lo acumulado hasta él. Los pasos sin nada en la selección actual se saltan.
+const esBase = (k) => k === 'zapata' || k === 'cimiento';
+const PASOS = [
+  { n: 'Falsa zapata', conc: (k) => k === 'falsa' },
+  { n: 'Solado', conc: (k) => k === 'solado' },
+  { n: 'Acero inferior de zapatas y cimientos', acero: (k, r) => esBase(k) && r.startsWith('inf') },
+  { n: 'Acero superior, verticales y estribos de zapatas y cimientos', acero: (k, r) => esBase(k) && !r.startsWith('inf') },
+  { n: 'Vaciado de zapatas y cimientos', conc: (k) => esBase(k), vaciado: true },
+  { n: 'Acero de columnas y placas', acero: (k) => k === 'columna' || k === 'placa' },
+  { n: 'Vaciado de columnas y placas', conc: (k) => k === 'columna' || k === 'placa', vaciado: true },
+  { n: 'Acero longitudinal de vigas', acero: (k, r) => k === 'viga' && (r === 'long') },
+  { n: 'Estribos y grapas de vigas', acero: (k, r) => k === 'viga' && r !== 'long' },
+  { n: 'Acero de losas', acero: (k) => k === 'losa' },
+  { n: 'Vaciado de vigas y losas', conc: (k) => k === 'viga' || k === 'losa', vaciado: true },
+];
+const proceso = { activo: false, pasos: [], i: 0, timer: null };
+
+function pasosActuales() {
+  return PASOS.filter((p) =>
+    (p.acero && Object.keys(acero).some((g) => { const gi = grupoInfo(g); return p.acero(gi.k, gi.r); })) ||
+    (p.conc && Object.keys(concreto).some((k) => p.conc(k))));
+}
+
+function aplicarPaso() {
+  proceso.pasos = pasosActuales();
+  const P = proceso.pasos;
+  if (!P.length) { $('pasoNombre').textContent = 'No hay pasos para lo elegido.'; return; }
+  proceso.i = Math.max(0, Math.min(proceso.i, P.length - 1));
+  const hechos = P.slice(0, proceso.i + 1);
+  for (const g in acero) {
+    const gi = grupoInfo(g);
+    acero[g].mesh.visible = hechos.some((p) => p.acero && p.acero(gi.k, gi.r));
+  }
+  for (const k in concreto) {
+    const paso = hechos.find((p) => p.conc && p.conc(k));
+    concreto[k].mesh.visible = !!paso;
+    concreto[k].mesh.material = paso && paso.vaciado ? matVaciado : (k === 'solado' ? matSolado : matConc);
+  }
+  $('pasoRango').max = P.length - 1;
+  $('pasoRango').value = proceso.i;
+  $('pasoNombre').textContent = `Paso ${proceso.i + 1} de ${P.length}: ${P[proceso.i].n}`;
+  if (renderer.xr.isPresenting) estado(`Paso ${proceso.i + 1}/${P.length}: ${P[proceso.i].n}`);
+}
+
+function setProceso(v) {
+  proceso.activo = v;
+  $('btnProceso').classList.toggle('on', v); $('btnProceso2').classList.toggle('on', v);
+  pausar();
+  if (v) { proceso.i = 0; togglePanel('panelProceso', true); aplicarPaso(); return; }
+  $('panelProceso').hidden = true;
+  // volver a las capas normales
+  for (const g in acero) acero[g].mesh.visible = acero[g].visible;
+  for (const k in concreto) { concreto[k].mesh.visible = concreto[k].visible; concreto[k].mesh.material = k === 'solado' ? matSolado : matConc; }
+  estado('');
+}
+function pausar() { clearInterval(proceso.timer); proceso.timer = null; $('pasoPlay').textContent = '▶ Reproducir'; }
+function moverPaso(d) { proceso.i += d; aplicarPaso(); }
+
 // ---------- controles de UI ----------
-const paneles = ['panelCapas', 'panelAlinear', 'panelAjuste', 'panelMedir', 'panelElem'];
+const paneles = ['panelCapas', 'panelAlinear', 'panelAjuste', 'panelMedir', 'panelElem', 'panelProceso'];
 function togglePanel(id, forzar) {
   for (const p of paneles) if (p !== id) $(p).hidden = true;
   $(id).hidden = forzar === undefined ? !$(id).hidden : !forzar;
 }
 $('btnCapas').onclick = $('btnCapas2').onclick = () => togglePanel('panelCapas');
 $('btnElem').onclick = $('btnElem2').onclick = () => togglePanel('panelElem');
+$('btnProceso').onclick = $('btnProceso2').onclick = () => {
+  if (!proceso.activo) setProceso(true);
+  else if ($('panelProceso').hidden) togglePanel('panelProceso', true);
+  else setProceso(false);
+};
+$('pasoAnt').onclick = () => { pausar(); moverPaso(-1); };
+$('pasoSig').onclick = () => { pausar(); moverPaso(1); };
+$('pasoRango').oninput = (e) => { pausar(); proceso.i = +e.target.value; aplicarPaso(); };
+$('pasoSalir').onclick = () => setProceso(false);
+$('pasoPlay').onclick = () => {
+  if (proceso.timer) { pausar(); return; }
+  if (proceso.i >= proceso.pasos.length - 1) proceso.i = -1;
+  $('pasoPlay').textContent = '❚❚ Pausa';
+  const paso = () => { if (proceso.i >= proceso.pasos.length - 1) { pausar(); return; } moverPaso(1); };
+  paso();
+  proceso.timer = setInterval(paso, 2200);
+};
 $('refElem').onchange = (e) => { refIdx = +e.target.value; aplicarSeleccion(); estado(`Referencia: ${LOTE.elementos[refIdx].marca}. Colocar y alinear usan este elemento (puntos 1-4 en sus esquinas).`); };
 $('btnNinguno').onclick = () => { selec.clear(); aplicarSeleccion(); };
 $('chkSolados').onchange = (e) => { verSolados = e.target.checked; construirConcreto(); panelCapas(); };

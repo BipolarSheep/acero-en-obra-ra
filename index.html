@@ -92,6 +92,7 @@
     <div class="fila" id="filaInicio">
       <button class="pri" id="btnRA">Ver en obra (RA)</button>
       <button id="btnElem">Elementos</button>
+      <button id="btnProceso">Proceso</button>
       <button id="btnCapas">Capas</button>
       <button id="btnInfo">Tocar barra</button>
       <select class="escala" title="Escala"></select>
@@ -104,6 +105,7 @@
       <button id="btnMedir">Medir</button>
       <select class="escala" title="Escala"></select>
       <button id="btnElem2">Elementos</button>
+      <button id="btnProceso2">Proceso</button>
       <button id="btnCapas2">Capas</button>
       <button id="btnInfo2">Tocar barra</button>
       <button id="btnAjuste">Ajustar</button>
@@ -139,6 +141,17 @@
         <button data-mov="y+">Y+</button><button data-mov="y-">Y−</button>
         <button data-mov="z+">Subir</button><button data-mov="z-">Bajar</button>
       </div>
+    </div>
+
+    <div class="panel" id="panelProceso" hidden>
+      <div class="cab"><b>Proceso constructivo</b><button class="ocultar">▾ Ocultar</button></div>
+      <div id="pasoNombre" style="font-weight:600;margin:4px 0 6px"></div>
+      <input type="range" id="pasoRango" min="0" max="0" step="1" value="0" style="width:100%">
+      <div class="fila" style="margin-top:6px">
+        <button id="pasoAnt">◀ Anterior</button><button id="pasoSig">Siguiente ▶</button>
+        <button id="pasoPlay">▶ Reproducir</button><button id="pasoSalir">Salir del proceso</button>
+      </div>
+      <div class="mut" style="margin-top:4px">Muestra cómo se construye lo elegido en "Elementos", paso a paso. En los vaciados el concreto se ve sólido.</div>
     </div>
 
     <div class="panel" id="panelElem" hidden>
