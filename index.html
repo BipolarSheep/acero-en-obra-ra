@@ -34,7 +34,19 @@
   #mira { position: absolute; left: 50%; top: 50%; width: 34px; height: 34px; margin: -17px 0 0 -17px; pointer-events: none;
     border: 2px solid var(--acc); border-radius: 50%; box-shadow: 0 0 0 1px rgba(0,0,0,.5); }
   #mira::after { content: ""; position: absolute; left: 50%; top: 50%; width: 4px; height: 4px; margin: -2px; border-radius: 50%; background: var(--acc); }
-  .panel { margin-top: 8px; max-height: 42vh; overflow: auto; border-top: 1px solid var(--line); padding-top: 8px; }
+  .panel { margin-top: 8px; max-height: 34vh; overflow: auto; border-top: 1px solid var(--line); padding-top: 0; }
+  .cab { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between;
+    padding: 6px 0; background: #1c2026; }
+  .cab b { font-size: 13px; }
+  .cab button, .btnMin { min-height: 34px; padding: 5px 12px; }
+  .btnMin { margin-left: auto; }
+  /* barra de la RA: una sola fila que se desliza de lado; ▾ queda fijo a la derecha */
+  #filaRA { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  #filaRA::-webkit-scrollbar { display: none; }
+  #filaRA > * { flex: none; }
+  #filaRA .btnMin { position: sticky; right: 0; background: #3a424d; box-shadow: -8px 0 10px rgba(17,20,24,.9); }
+  #btnMenu { position: absolute; right: 12px; bottom: calc(14px + env(safe-area-inset-bottom)); min-height: 46px; padding: 10px 16px;
+    border-radius: 23px; background: var(--bg); font-weight: 600; box-shadow: 0 2px 10px rgba(0,0,0,.4); }
   .panel h4 { margin: 8px 0 4px; font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: var(--mut); }
   .capa { display: flex; align-items: center; gap: 8px; padding: 5px 2px; }
   .capa input { width: 20px; height: 20px; }
@@ -73,12 +85,14 @@
     <table id="infoTabla"></table>
   </div>
 
+  <button id="btnMenu" hidden>☰ Menú</button>
   <div id="barra">
     <div class="fila" id="filaInicio">
       <button class="pri" id="btnRA">Ver en obra (RA)</button>
       <button id="btnCapas">Capas</button>
       <button id="btnInfo">Tocar barra</button>
       <select class="escala" title="Escala"></select>
+      <button class="btnMin" title="Minimizar barra">▾</button>
     </div>
 
     <div class="fila" id="filaRA" hidden>
@@ -90,14 +104,17 @@
       <button id="btnInfo2">Tocar barra</button>
       <button id="btnAjuste">Ajustar</button>
       <button id="btnSalir">Salir</button>
+      <button class="btnMin" title="Minimizar barra">▾</button>
     </div>
 
     <div class="panel" id="panelMedir" hidden>
+      <div class="cab"><b>Medir</b><button class="ocultar">▾ Ocultar</button></div>
       <div class="mut">Apunta el círculo a un punto del piso y toca; luego al segundo punto. Compara la medida con tu wincha: si coinciden, la escala 1:1 está bien calibrada.</div>
       <div class="fila" style="margin-top:6px"><button id="btnBorrarMedidas">Borrar medidas</button></div>
     </div>
 
     <div class="panel" id="panelAlinear" hidden>
+      <div class="cab"><b>Alinear 2 puntos</b><button class="ocultar">▾ Ocultar</button></div>
       <div class="mut">Marca en el terreno dos esquinas de la zapata (trazo). Elige cuáles son, apunta a la primera y toca la pantalla; luego la segunda.</div>
       <div class="fila" style="margin-top:6px">
         Punto A <select id="refA"></select>
@@ -107,6 +124,7 @@
     </div>
 
     <div class="panel" id="panelAjuste" hidden>
+      <div class="cab"><b>Ajustar posición</b><button class="ocultar">▾ Ocultar</button></div>
       <div class="fila">
         <button data-rot="-15">↺ 15°</button><button data-rot="-1">↺ 1°</button>
         <button data-rot="1">↻ 1°</button><button data-rot="15">↻ 15°</button>
@@ -120,6 +138,7 @@
     </div>
 
     <div class="panel" id="panelCapas" hidden>
+      <div class="cab"><b>Capas</b><button class="ocultar">▾ Ocultar</button></div>
       <label class="r">Colores
         <select id="modoColor"><option value="grupo">Por elemento</option><option value="diam">Por diámetro</option></select>
       </label>

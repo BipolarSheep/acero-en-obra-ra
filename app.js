@@ -77,6 +77,7 @@ const matAcero = new THREE.MeshStandardMaterial({ vertexColors: true, roughness:
 const matSel = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 0.8 });
 
 function estado(t) { $('estado').textContent = t || ''; }
+$('estado').onclick = () => estado('');   // tocar el mensaje lo cierra
 
 // ---------- tubos ----------
 function tubo(pts, r, radial, out) {
@@ -376,6 +377,15 @@ function togglePanel(id, forzar) {
   $(id).hidden = forzar === undefined ? !$(id).hidden : !forzar;
 }
 $('btnCapas').onclick = $('btnCapas2').onclick = () => togglePanel('panelCapas');
+function ocultarPaneles() { for (const p of paneles) $(p).hidden = true; }
+for (const b of document.querySelectorAll('.ocultar')) b.onclick = ocultarPaneles;
+// minimizar toda la barra a un botón flotante, para ver la RA a pantalla completa
+function minimizarBarra(v) {
+  $('barra').hidden = v;
+  $('btnMenu').hidden = !v;
+}
+for (const b of document.querySelectorAll('.btnMin')) b.onclick = () => minimizarBarra(true);
+$('btnMenu').onclick = () => minimizarBarra(false);
 $('btnAjuste').onclick = () => togglePanel('panelAjuste');
 function setTocar(v) {
   modoTocar = v;
@@ -508,13 +518,13 @@ $('btnRA').onclick = async () => {
     scene.background = FONDO; grid.visible = true; reticula.visible = false; marcas.clear(); medidas.clear(); medPend = null; $('mira').hidden = true;
     modoRA = 'colocar'; modoTocar = false; $('btnInfo').classList.remove('on'); $('btnInfo2').classList.remove('on');
     anchorGroup.matrix.identity(); modelRoot.position.set(0, 0, 0); modelRoot.quaternion.identity(); modelRoot.visible = true;
-    $('filaInicio').hidden = false; $('filaRA').hidden = true; for (const p of paneles) $(p).hidden = true;
+    $('filaInicio').hidden = false; $('filaRA').hidden = true; for (const p of paneles) $(p).hidden = true; minimizarBarra(false);
     estado('');
   });
   setModoRA('colocar');
 };
 // que los toques sobre los botones no cuenten como toque en la escena
-$('ui').addEventListener('beforexrselect', (e) => { if (e.target.closest('#barra, #info, #estado, #top')) e.preventDefault(); });
+$('ui').addEventListener('beforexrselect', (e) => { if (e.target.closest('#barra, #info, #estado, #top, #btnMenu')) e.preventDefault(); });
 
 function ponerModeloEnMundo(W, frame) {
   // W: matriz deseada del modelo en el espacio 'local'. Se expresa relativa al ancla (si hay).
