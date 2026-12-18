@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#111418">
+<link rel="manifest" href="manifest.webmanifest">
+<title>Acero en obra · RA</title>
+<style>
+  :root { --bg: rgba(17,20,24,.88); --fg: #f2f2f2; --mut: #a9b0b8; --acc: #ffd60a; --line: rgba(255,255,255,.14); }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #1b1f24; color: var(--fg);
+    font: 14px/1.35 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  canvas { display: block; touch-action: none; }
+  #ui { position: fixed; inset: 0; pointer-events: none; }
+  #ui > * { pointer-events: auto; }
+  #top { position: absolute; top: 0; left: 0; right: 0; padding: 10px 12px; display: flex; gap: 8px; align-items: center;
+    background: linear-gradient(var(--bg), rgba(17,20,24,0)); }
+  #titulo { font-weight: 700; letter-spacing: .2px; }
+  #titulo small { color: var(--mut); font-weight: 400; margin-left: 6px; }
+  #estado { position: absolute; top: 46px; left: 12px; right: 12px; padding: 8px 10px; border-radius: 10px; background: var(--bg);
+    border: 1px solid var(--line); font-size: 13px; }
+  #estado:empty { display: none; }
+  #barra { position: absolute; left: 0; right: 0; bottom: 0; padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
+    background: var(--bg); border-top: 1px solid var(--line); }
+  .fila { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .fila + .fila { margin-top: 6px; }
+  button, select { font: inherit; color: var(--fg); background: #2a3038; border: 1px solid var(--line); border-radius: 9px;
+    padding: 8px 11px; min-height: 38px; }
+  button:active { background: #3a424d; }
+  button.on { background: var(--acc); color: #111; border-color: var(--acc); font-weight: 600; }
+  button.pri { background: #2f7dff; border-color: #2f7dff; font-weight: 600; }
+  [hidden] { display: none !important; }
+  #mira { position: absolute; left: 50%; top: 50%; width: 34px; height: 34px; margin: -17px 0 0 -17px; pointer-events: none;
+    border: 2px solid var(--acc); border-radius: 50%; box-shadow: 0 0 0 1px rgba(0,0,0,.5); }
+  #mira::after { content: ""; position: absolute; left: 50%; top: 50%; width: 4px; height: 4px; margin: -2px; border-radius: 50%; background: var(--acc); }
+  .panel { margin-top: 8px; max-height: 42vh; overflow: auto; border-top: 1px solid var(--line); padding-top: 8px; }
+  .panel h4 { margin: 8px 0 4px; font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: var(--mut); }
+  .capa { display: flex; align-items: center; gap: 8px; padding: 5px 2px; }
+  .capa input { width: 20px; height: 20px; }
+  .sw { width: 16px; height: 16px; border-radius: 4px; flex: none; border: 1px solid rgba(255,255,255,.3); }
+  .capa .n { margin-left: auto; color: var(--mut); font-size: 12px; }
+  label.r { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
+  input[type=range] { flex: 1; }
+  #info { position: absolute; right: 10px; top: 96px; width: min(300px, calc(100% - 20px)); background: var(--bg);
+    border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
+  #info[hidden] { display: none; }
+  #info table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  #info td { padding: 3px 0; vertical-align: top; }
+  #info td:first-child { color: var(--mut); width: 42%; }
+  #info .x { float: right; min-height: 0; padding: 2px 8px; }
+  .chip { display: inline-block; padding: 1px 7px; border-radius: 6px; font-weight: 700; color: #111; }
+  .mut { color: var(--mut); font-size: 12px; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="ui">
+  <div id="top">
+    <div id="titulo">Acero en obra <small id="nombreModelo"></small></div>
+  </div>
+  <div id="estado"></div>
+  <div id="mira" hidden></div>
+
+  <div id="info" hidden>
+    <button class="x" id="cerrarInfo">✕</button>
+    <b>Barra seleccionada</b>
+    <table id="infoTabla"></table>
+  </div>
+
+  <div id="barra">
+    <div class="fila" id="filaInicio">
+      <button class="pri" id="btnRA">Ver en obra (RA)</button>
+      <button id="btnCapas">Capas</button>
+      <button id="btnInfo">Tocar barra</button>
+      <select id="escala" title="Escala">
+        <option value="1">1:1</option>
+        <option value="0.1">1:10</option>
+        <option value="0.04">1:25</option>
+      </select>
+    </div>
+
+    <div class="fila" id="filaRA" hidden>
+      <button id="btnColocar" class="on">Colocar</button>
+      <button id="btnAlinear">Alinear 2 puntos</button>
+      <button id="btnCapas2">Capas</button>
+      <button id="btnInfo2">Tocar barra</button>
+      <button id="btnAjuste">Ajustar</button>
+      <button id="btnSalir">Salir</button>
+    </div>
+
+    <div class="panel" id="panelAlinear" hidden>
+      <div class="mut">Marca en el terreno dos esquinas de la zapata (trazo). Elige cuáles son, apunta a la primera y toca la pantalla; luego la segunda.</div>
+      <div class="fila" style="margin-top:6px">
+        Punto A <select id="refA"></select>
+        Punto B <select id="refB"></select>
+        <button id="btnReiniciarAl">Empezar de nuevo</button>
+      </div>
+    </div>
+
+    <div class="panel" id="panelAjuste" hidden>
+      <div class="fila">
+        <button data-rot="-15">↺ 15°</button><button data-rot="-1">↺ 1°</button>
+        <button data-rot="1">↻ 1°</button><button data-rot="15">↻ 15°</button>
+      </div>
+      <div class="fila">
+        <select id="paso"><option value="0.01">1 cm</option><option value="0.05" selected>5 cm</option><option value="0.2">20 cm</option></select>
+        <button data-mov="x+">X+</button><button data-mov="x-">X−</button>
+        <button data-mov="y+">Y+</button><button data-mov="y-">Y−</button>
+        <button data-mov="z+">Subir</button><button data-mov="z-">Bajar</button>
+      </div>
+    </div>
+
+    <div class="panel" id="panelCapas" hidden>
+      <label class="r">Colores
+        <select id="modoColor"><option value="grupo">Por elemento</option><option value="diam">Por diámetro</option></select>
+      </label>
+      <h4>Acero</h4>
+      <div id="listaAcero"></div>
+      <h4>Concreto</h4>
+      <div id="listaConcreto"></div>
+      <label class="r">Transparencia del concreto <input type="range" id="opacidad" min="0" max="0.9" step="0.05" value="0.2"></label>
+      <label class="r">Grosor visual del acero
+        <select id="grosor"><option value="1">Real</option><option value="1.6" selected>×1.6</option><option value="2.5">×2.5</option></select>
+      </label>
+      <div class="fila"><button id="btnRefs" class="on">Puntos 1-4</button></div>
+    </div>
+  </div>
+</div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

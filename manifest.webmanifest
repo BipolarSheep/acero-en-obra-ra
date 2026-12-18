@@ -1,0 +1,9 @@
+{
+  "name": "Acero en obra · RA",
+  "short_name": "Acero RA",
+  "start_url": "./index.html",
+  "display": "fullscreen",
+  "orientation": "portrait",
+  "background_color": "#111418",
+  "theme_color": "#111418"
+}
