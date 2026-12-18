@@ -197,15 +197,19 @@ function construirConcreto() {
   }
 }
 
-function etiqueta(texto) {
+function etiqueta(texto, ancho = 1) {
+  // ancho=1: círculo con un número; ancho>1: rótulo rectangular (p. ej. medidas)
   const cv = document.createElement('canvas');
-  cv.width = cv.height = 128;
+  cv.width = 128 * ancho; cv.height = 128;
   const x = cv.getContext('2d');
-  x.fillStyle = '#ffd60a'; x.beginPath(); x.arc(64, 64, 58, 0, Math.PI * 2); x.fill();
-  x.fillStyle = '#111'; x.font = 'bold 76px system-ui, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
-  x.fillText(texto, 64, 70);
+  x.fillStyle = '#ffd60a';
+  if (ancho === 1) { x.beginPath(); x.arc(64, 64, 58, 0, Math.PI * 2); x.fill(); }
+  else { x.beginPath(); x.roundRect(4, 14, cv.width - 8, 100, 24); x.fill(); }
+  x.fillStyle = '#111'; x.font = `bold ${ancho === 1 ? 76 : 64}px system-ui, sans-serif`; x.textAlign = 'center'; x.textBaseline = 'middle';
+  x.fillText(texto, cv.width / 2, 70);
   const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(cv), depthTest: false }));
   sp.renderOrder = 5;
+  sp.userData.ancho = ancho;
   return sp;
 }
 
@@ -366,7 +370,7 @@ async function cargar(nombre) {
 }
 
 // ---------- controles de UI ----------
-const paneles = ['panelCapas', 'panelAlinear', 'panelAjuste'];
+const paneles = ['panelCapas', 'panelAlinear', 'panelAjuste', 'panelMedir'];
 function togglePanel(id, forzar) {
   for (const p of paneles) if (p !== id) $(p).hidden = true;
   $(id).hidden = forzar === undefined ? !$(id).hidden : !forzar;
@@ -385,7 +389,21 @@ $('modoColor').onchange = (e) => { modoColor = e.target.value; recolorear(); };
 $('opacidad').oninput = (e) => { const o = +e.target.value; matConc.opacity = o; matSolado.opacity = Math.min(1, o + 0.3); matConc.visible = o > 0.001; };
 $('grosor').onchange = (e) => { grosor = +e.target.value; construirAcero(); recolorear(); mostrarSeleccion(null); };
 $('btnRefs').onclick = (e) => { refsGroup.visible = !refsGroup.visible; e.target.classList.toggle('on', refsGroup.visible); };
-$('escala').onchange = (e) => { escala = +e.target.value; modelRoot.scale.setScalar(escala); };
+const ESCALAS = [1, 2, 5, 10, 20, 25, 50];
+for (const s of document.querySelectorAll('select.escala')) {
+  s.innerHTML = ESCALAS.map((n) => `<option value="${n}">Escala 1:${n}</option>`).join('');
+  s.onchange = (e) => setEscala(1 / +e.target.value);
+}
+function setEscala(v) {
+  // escala alrededor del origen del modelo (centro de la zapata, a nivel de su fondo): no se mueve de donde se colocó
+  escala = v;
+  modelRoot.scale.setScalar(escala);
+  for (const s of document.querySelectorAll('select.escala')) s.value = String(Math.round(1 / v));
+  if (renderer.xr.isPresenting) {
+    const z = MODELO.zapata;
+    estado(`Escala 1:${Math.round(1 / v)} — la zapata se ve de ${(z.lx * v * 100).toFixed(0)} × ${(z.ly * v * 100).toFixed(0)} cm.`);
+  }
+}
 
 for (const b of document.querySelectorAll('[data-rot]')) b.onclick = () => {
   const q = new THREE.Quaternion().setFromAxisAngle(new V3(0, 1, 0), (-b.dataset.rot * Math.PI) / 180);
@@ -414,9 +432,13 @@ function setModoRA(m) {
   modoRA = m;
   $('btnColocar').classList.toggle('on', m === 'colocar');
   $('btnAlinear').classList.toggle('on', m === 'alinear');
+  $('btnMedir').classList.toggle('on', m === 'medir');
   if (m !== 'tocar' && modoTocar) { modoTocar = false; $('btnInfo').classList.remove('on'); $('btnInfo2').classList.remove('on'); }
   $('mira').hidden = m !== 'tocar';
-  togglePanel('panelAlinear', m === 'alinear');
+  if (m === 'alinear') togglePanel('panelAlinear', true);
+  else if (m === 'medir') togglePanel('panelMedir', true);
+  else { $('panelAlinear').hidden = true; $('panelMedir').hidden = true; }
+  if (m === 'medir') { medPend = null; estado('Medir: apunta el círculo al primer punto y toca.'); }
   if (m === 'colocar') estado('Mueve el celular despacio hasta ver el círculo amarillo en el piso. Toca para colocar la zapata (su centro va en el círculo).');
   if (m === 'alinear') { alPts = []; marcas.clear(); estado(`Apunta el círculo a la esquina ${$('refA').value} en el terreno y toca.`); }
   if (m === 'listo') estado('');
@@ -424,6 +446,32 @@ function setModoRA(m) {
 $('btnColocar').onclick = () => setModoRA('colocar');
 $('btnAlinear').onclick = () => setModoRA('alinear');
 $('btnReiniciarAl').onclick = () => setModoRA('alinear');
+$('btnMedir').onclick = () => setModoRA(modoRA === 'medir' ? 'listo' : 'medir');
+$('btnBorrarMedidas').onclick = () => { medidas.clear(); medPend = null; estado('Medir: apunta el círculo al primer punto y toca.'); };
+
+// ---------- medir (en el espacio real de la RA, siempre en metros reales) ----------
+const medidas = new THREE.Group(); scene.add(medidas);
+let medPend = null;
+function puntoMedida(p, color) {
+  const m = new THREE.Mesh(new THREE.SphereGeometry(0.012, 16, 12), new THREE.MeshBasicMaterial({ color, depthTest: false }));
+  m.position.copy(p); m.renderOrder = 6; medidas.add(m);
+}
+function medir(p) {
+  if (!medPend) { medPend = p.clone(); puntoMedida(p, 0x2f7dff); estado('Ahora apunta al segundo punto y toca.'); return; }
+  const a = medPend, b = p.clone();
+  medPend = null;
+  puntoMedida(b, 0x40c057);
+  const geo = new THREE.BufferGeometry().setFromPoints([a, b]);
+  const linea = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: 0xffd60a, depthTest: false }));
+  linea.renderOrder = 6; medidas.add(linea);
+  const d = a.distanceTo(b);
+  const txt = d < 1 ? `${(d * 100).toFixed(1)} cm` : `${d.toFixed(2)} m`;
+  const sp = etiqueta(txt, 3);
+  sp.position.copy(a).lerp(b, 0.5).add(new V3(0, 0.06, 0));
+  sp.scale.set(0.24, 0.08, 1);
+  medidas.add(sp);
+  estado(`Medida: ${txt}. Toca otro punto para medir de nuevo.`);
+}
 $('btnSalir').onclick = () => xrSession && xrSession.end();
 
 async function puedeRA() {
@@ -457,7 +505,7 @@ $('btnRA').onclick = async () => {
   xrSession.addEventListener('select', () => { tapPendiente = true; });
   xrSession.addEventListener('end', () => {
     xrSession = null; hitSource = null; ultimoHit = null; ancla = null;
-    scene.background = FONDO; grid.visible = true; reticula.visible = false; marcas.clear(); $('mira').hidden = true;
+    scene.background = FONDO; grid.visible = true; reticula.visible = false; marcas.clear(); medidas.clear(); medPend = null; $('mira').hidden = true;
     modoRA = 'colocar'; modoTocar = false; $('btnInfo').classList.remove('on'); $('btnInfo2').classList.remove('on');
     anchorGroup.matrix.identity(); modelRoot.position.set(0, 0, 0); modelRoot.quaternion.identity(); modelRoot.visible = true;
     $('filaInicio').hidden = false; $('filaRA').hidden = true; for (const p of paneles) $(p).hidden = true;
@@ -498,6 +546,7 @@ function alTocar(frame) {
   }
   if (!reticula.visible) { estado('Aún no veo el piso: mueve el celular despacio apuntando al suelo.'); return; }
   const p = new V3().setFromMatrixPosition(reticula.matrix);
+  if (modoRA === 'medir') { medir(p); return; }
   if (modoRA === 'colocar') {
     const W = new THREE.Matrix4().compose(p, new THREE.Quaternion().setFromAxisAngle(new V3(0, 1, 0), yawHaciaCamara(p)), new V3(escala, escala, escala));
     ponerModeloEnMundo(W, frame);
@@ -531,7 +580,7 @@ renderer.setAnimationLoop((t, frame) => {
     if (hits.length) {
       ultimoHit = hits[0];
       const pose = hits[0].getPose(refSpace);
-      reticula.visible = modoRA === 'colocar' || modoRA === 'alinear';
+      reticula.visible = modoRA === 'colocar' || modoRA === 'alinear' || modoRA === 'medir';
       reticula.matrix.fromArray(pose.transform.matrix);
     } else { reticula.visible = false; ultimoHit = null; }
     if (ancla && frame.trackedAnchors && frame.trackedAnchors.has(ancla)) {
